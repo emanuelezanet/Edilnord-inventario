@@ -1541,7 +1541,7 @@ const fbAuth = getAuth(fbApp);
 let fbDb;
 try{ fbDb = initializeFirestore(fbApp, {localCache: persistentLocalCache({tabManager: persistentMultipleTabManager()})}); }
 catch(e){ console.warn('memoria locale non disponibile', e); fbDb = getFirestore(fbApp); }
-const APP_VERSION = '1.4';
+const APP_VERSION = '1.5';
 const activeTab = 'inventario';
 
 // ---------------- piccoli aiuti (uguali all'app magazzino) ----------------
@@ -2076,7 +2076,7 @@ function renderInvScelto(){
   box.innerHTML = '<span>✓ ' + escapeHtml(invScelto.desc) + '</span><button type="button" class="prep-btn ghost" id="invCambia">Cambia</button>';
   box.classList.remove('inv-hidden');
   invUm.value = invScelto.um || '';
-  invUm.readOnly = !!invScelto.um;
+  invUm.readOnly = false;   // 22/12: l'unità di Metodo è solo una proposta, si può cambiare
   box.querySelector('#invCambia').addEventListener('click', ()=>{ invReset(false); invCerca.focus(); });
 }
 const INV_MAX_SUGG = 8;
@@ -2155,7 +2155,7 @@ async function invSalva(){
   if(!desc){ invCerca.focus(); showPrepToast('Scrivi o scegli l\'articolo.', true); return; }
   const q = invNum(invQta.value);
   if(q === null){ invQta.focus(); showPrepToast('Scrivi la quantità (solo numeri, es. 12 o 2,5).', true); return; }
-  const um = (invScelto && invScelto.um) ? invScelto.um : invUm.value.trim().toUpperCase();
+  const um = invUm.value.trim().toUpperCase() || ((invScelto && invScelto.um) ? invScelto.um : '');
   if(!invScelto && !um && !soloFoto){ invUm.focus(); showPrepToast('Articolo scritto a mano: metti anche l\'unità (PZ, SC, MQ…).', true); return; }
   const k = invChiave(desc);
   invSalvaBtn.disabled = true;
@@ -2216,6 +2216,7 @@ function invCardHtml(r){
     + (r.ricontare ? '<div class="inv-ric-nota">🔁 Da ricontare' + (r.ricontareNota ? ': ' + escapeHtml(r.ricontareNota) : '') + (r.ricontareDa ? ' (' + escapeHtml(r.ricontareDa) + ')' : '') + '</div>' : '')
     + ((r.ricontare || invEdit === r.id)
       ? '<div class="inv-edit"><input class="field-input" inputmode="decimal" placeholder="Quantità giusta" data-inv-q="' + id + '">'
+        + '<input class="field-input" placeholder="Unità" maxlength="6" style="max-width:80px" autocomplete="off" data-inv-um="' + id + '" value="' + escAttr(r.um || '') + '">'
         + '<button class="prep-btn" data-inv-salvaq="' + id + '">Salva</button>'
         + (r.ricontare ? '' : '<button class="prep-btn ghost" data-inv-annulla="' + id + '">Annulla</button>') + '</div>'
       : '<div class="ord-actions"><button class="prep-btn ghost" data-inv-correggi="' + id + '">Correggi</button>'
@@ -2258,12 +2259,19 @@ function renderInventario(){
   box.querySelectorAll('[data-inv-salvaq]').forEach(b => b.addEventListener('click', ()=>{
     const id = b.dataset.invSalvaq;
     const inp = box.querySelector('[data-inv-q="' + CSS.escape(id) + '"]');
-    const q = invNum(inp && inp.value);
-    if(q === null){ if(inp) inp.focus(); showPrepToast('Scrivi la quantità (solo numeri).', true); return; }
     const r = invMie.find(x => x.id === id);
+    const umInp = box.querySelector('[data-inv-um="' + CSS.escape(id) + '"]');
+    const umNuova = umInp ? umInp.value.trim().toUpperCase().slice(0, 6) : '';
+    const cambiaUm = !!(r && umNuova && umNuova !== (r.um || ''));
+    let q = invNum(inp && inp.value);
+    // 22/12: si può correggere anche solo l'unità; la quantità vuota resta quella di prima
+    if(q === null && cambiaUm && !r.ricontare) q = r.qta;
+    if(q === null){ if(inp) inp.focus(); showPrepToast('Scrivi la quantità (solo numeri).', true); return; }
     b.disabled = true;
     invEdit = '';
-    invAggiorna(id, r && r.ricontare ? {qta: q, ricontare: false, ricontataAt: new Date().toISOString()} : {qta: q}, 'Quantità salvata ✓');
+    const patch = r && r.ricontare ? {qta: q, ricontare: false, ricontataAt: new Date().toISOString()} : {qta: q};
+    if(cambiaUm) patch.um = umNuova;
+    invAggiorna(id, patch, cambiaUm ? 'Salvato ✓ (' + invFmt(q) + ' ' + umNuova + ')' : 'Quantità salvata ✓');
   }));
   box.querySelectorAll('[data-inv-q]').forEach(i => i.addEventListener('keydown', (e)=>{
     if(e.key === 'Enter'){ e.preventDefault(); const s = box.querySelector('[data-inv-salvaq="' + CSS.escape(i.dataset.invQ) + '"]'); if(s) s.click(); }
