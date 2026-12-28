@@ -1403,6 +1403,8 @@ button:active:not(:disabled),.tab:active,.btn:active{transform:scale(.95);}
 .inv-doppio .ord-actions{margin-top:6px;}
 .ord-card.inv-ric{border-left-color:var(--stamp);background:#FFF4F1;}
 .inv-ric-nota{color:var(--stamp);font-weight:700;font-size:14px;margin-top:6px;}
+.inv-edit-nome{margin-top:8px;}
+.inv-edit-nome .field-input{width:100%;box-sizing:border-box;}
 .inv-edit{display:flex;gap:8px;margin-top:10px;align-items:center;flex-wrap:wrap;}
 .inv-edit input{max-width:140px;}
 .inv-detta{min-height:48px;font-size:16px;}
@@ -1541,7 +1543,7 @@ const fbAuth = getAuth(fbApp);
 let fbDb;
 try{ fbDb = initializeFirestore(fbApp, {localCache: persistentLocalCache({tabManager: persistentMultipleTabManager()})}); }
 catch(e){ console.warn('memoria locale non disponibile', e); fbDb = getFirestore(fbApp); }
-const APP_VERSION = '1.5';
+const APP_VERSION = '1.6';
 const activeTab = 'inventario';
 
 // ---------------- piccoli aiuti (uguali all'app magazzino) ----------------
@@ -2215,13 +2217,38 @@ function invCardHtml(r){
     + invFotoHtml(r)
     + (r.ricontare ? '<div class="inv-ric-nota">🔁 Da ricontare' + (r.ricontareNota ? ': ' + escapeHtml(r.ricontareNota) : '') + (r.ricontareDa ? ' (' + escapeHtml(r.ricontareDa) + ')' : '') + '</div>' : '')
     + ((r.ricontare || invEdit === r.id)
-      ? '<div class="inv-edit"><input class="field-input" inputmode="decimal" placeholder="Quantità giusta" data-inv-q="' + id + '">'
+      ? (r.ricontare ? '' : '<div class="inv-edit-nome"><label class="ord-lbl">Articolo</label><input class="field-input" autocomplete="off" maxlength="300" data-inv-nome="' + id + '" value="' + escAttr(r.descrizione || '') + '"><div data-inv-nsugg="' + id + '"></div></div>')
+        + '<div class="inv-edit"><input class="field-input" inputmode="decimal" placeholder="Quantità giusta" data-inv-q="' + id + '">'
         + '<input class="field-input" placeholder="Unità" maxlength="6" style="max-width:80px" autocomplete="off" data-inv-um="' + id + '" value="' + escAttr(r.um || '') + '">'
         + '<button class="prep-btn" data-inv-salvaq="' + id + '">Salva</button>'
         + (r.ricontare ? '' : '<button class="prep-btn ghost" data-inv-annulla="' + id + '">Annulla</button>') + '</div>'
       : '<div class="ord-actions"><button class="prep-btn ghost" data-inv-correggi="' + id + '">Correggi</button>'
         + '<button class="prep-btn danger" data-inv-togli="' + id + '">Togli</button></div>')
     + '</div>';
+}
+let invEditArt = null;   // 28/12: articolo del catalogo scelto mentre si corregge il nome {id, desc, um, codice}
+function invSuggNome(box, inp){
+  const id = inp.dataset.invNome;
+  const sb = box.querySelector('[data-inv-nsugg="' + CSS.escape(id) + '"]');
+  if(!sb) return;
+  invEditArt = null;
+  const q = normalize(inp.value.trim());
+  if(q.length < 2){ sb.innerHTML = ''; return; }
+  const m = cercaProdotti(q).slice(0, 6);
+  sb.innerHTML = m.map(idx => {
+      const p = PRODUCTS[idx];
+      return '<div class="result-row" data-inv-nsc="' + idx + '" role="button" tabindex="0"><div class="result-info"><div class="result-desc">' + escapeHtml(p[0]) + '</div>'
+        + '<div class="result-meta">' + (p[5] ? 'Cod. ' + escapeHtml(p[5]) + ' &middot; ' : '') + (p[1] ? escapeHtml(p[1].toUpperCase()) : '-') + '</div></div><span class="ord-pick">Scegli</span></div>';
+    }).join('')
+    + '<div class="ord-sugg-info">' + (m.length ? 'Tocca l\'articolo giusto, oppure lascia il nome scritto a mano.' : 'Nessun articolo del catalogo: resta scritto a mano.') + '</div>';
+  sb.querySelectorAll('[data-inv-nsc]').forEach(rw => rw.addEventListener('click', ()=>{
+    const p = PRODUCTS[Number(rw.dataset.invNsc)];
+    invEditArt = {id, desc: p[0], um: (p[1] || '').toUpperCase(), codice: p[5] || ''};
+    inp.value = p[0];
+    const u = box.querySelector('[data-inv-um="' + CSS.escape(id) + '"]');
+    if(u && invEditArt.um) u.value = invEditArt.um;
+    sb.innerHTML = '';
+  }));
 }
 function renderInventario(){
   const w = document.getElementById('invWarning');
@@ -2248,7 +2275,7 @@ function renderInventario(){
   document.getElementById('invMieCnt').textContent = altre.length ? '(' + altre.length + (invInAttesa ? ', ⏳ ' + invInAttesa + ' in attesa di rete' : ', ✓ tutte inviate') + ')' : '';
   document.getElementById('invMieLista').innerHTML = altre.length ? altre.map(invCardHtml).join('') : '<div class="ord-vuoto">Ancora niente: le righe che salvi compaiono qui.</div>';
   const box = document.getElementById('tab-inventario');
-  box.querySelectorAll('[data-inv-correggi]').forEach(b => b.addEventListener('click', ()=>{ invEdit = b.dataset.invCorreggi; renderInventario(); const i = box.querySelector('[data-inv-q="' + CSS.escape(invEdit) + '"]'); if(i) i.focus(); }));
+  box.querySelectorAll('[data-inv-correggi]').forEach(b => b.addEventListener('click', ()=>{ invEdit = b.dataset.invCorreggi; invEditArt = null; renderInventario(); const i = box.querySelector('[data-inv-q="' + CSS.escape(invEdit) + '"]'); if(i) i.focus(); }));
   box.querySelectorAll('[data-inv-annulla]').forEach(b => b.addEventListener('click', ()=>{ invEdit = ''; renderInventario(); }));
   box.querySelectorAll('[data-inv-togli]').forEach(b => armaConferma(b, 'Tocca ancora: togli la riga', ()=>{
     b.disabled = true;
@@ -2263,16 +2290,30 @@ function renderInventario(){
     const umInp = box.querySelector('[data-inv-um="' + CSS.escape(id) + '"]');
     const umNuova = umInp ? umInp.value.trim().toUpperCase().slice(0, 6) : '';
     const cambiaUm = !!(r && umNuova && umNuova !== (r.um || ''));
+    // 28/12: si può correggere anche il nome (articolo del catalogo o scritto a mano)
+    const nomeInp = box.querySelector('[data-inv-nome="' + CSS.escape(id) + '"]');
+    const nomeNuovo = nomeInp ? nomeInp.value.trim().split(/\s+/).join(' ').slice(0, 300) : '';
+    const cambiaNome = !!(r && !r.ricontare && nomeNuovo && nomeNuovo !== (r.descrizione || ''));
+    if(nomeInp && !nomeNuovo){ nomeInp.focus(); showPrepToast('Scrivi il nome dell\'articolo.', true); return; }
     let q = invNum(inp && inp.value);
-    // 22/12: si può correggere anche solo l'unità; la quantità vuota resta quella di prima
-    if(q === null && cambiaUm && !r.ricontare) q = r.qta;
+    // 22/12: si può correggere anche solo l'unità (o il nome); la quantità vuota resta quella di prima
+    if(q === null && (cambiaUm || cambiaNome) && !r.ricontare) q = r.qta;
     if(q === null){ if(inp) inp.focus(); showPrepToast('Scrivi la quantità (solo numeri).', true); return; }
     b.disabled = true;
     invEdit = '';
     const patch = r && r.ricontare ? {qta: q, ricontare: false, ricontataAt: new Date().toISOString()} : {qta: q};
     if(cambiaUm) patch.um = umNuova;
-    invAggiorna(id, patch, cambiaUm ? 'Salvato ✓ (' + invFmt(q) + ' ' + umNuova + ')' : 'Quantità salvata ✓');
+    if(cambiaNome){
+      const art = (invEditArt && invEditArt.id === id && invChiave(invEditArt.desc) === invChiave(nomeNuovo)) ? invEditArt : null;
+      patch.descrizione = nomeNuovo;
+      patch.chiave = invChiave(nomeNuovo);
+      patch.codice = art ? (art.codice || '') : '';
+      patch.libero = !art;
+    }
+    invEditArt = null;
+    invAggiorna(id, patch, (cambiaUm || cambiaNome) ? 'Salvato ✓ (' + (cambiaNome ? nomeNuovo + ', ' : '') + invFmt(q) + ' ' + (cambiaUm ? umNuova : (r.um || '')) + ')' : 'Quantità salvata ✓');
   }));
+  box.querySelectorAll('[data-inv-nome]').forEach(i => i.addEventListener('input', ()=> invSuggNome(box, i)));
   box.querySelectorAll('[data-inv-q]').forEach(i => i.addEventListener('keydown', (e)=>{
     if(e.key === 'Enter'){ e.preventDefault(); const s = box.querySelector('[data-inv-salvaq="' + CSS.escape(i.dataset.invQ) + '"]'); if(s) s.click(); }
   }));
