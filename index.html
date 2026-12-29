@@ -1439,6 +1439,8 @@ button:active:not(:disabled),.tab:active,.btn:active{transform:scale(.95);}
 .inv-scan-tit{font-weight:700;font-size:16px;}
 #invScanBox{width:100%;min-height:240px;background:#000;border-radius:10px;overflow:hidden;}
 #invScanBox video{width:100% !important;}
+.inv-scan-foto{color:#fff;padding:18px;text-align:center;line-height:1.4;}
+.inv-scan-foto .submit-btn{margin-top:14px;}
 .inv-fotobox{display:grid;grid-template-columns:96px 1fr;gap:10px;align-items:start;background:#EEF6FF;border:1px solid #9CC3EE;border-radius:10px;padding:10px;font-size:14px;line-height:1.4;}
 .inv-fotobox img{width:96px;height:96px;object-fit:cover;border-radius:8px;}
 .inv-foto-riga{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;}
@@ -1495,6 +1497,7 @@ button:active:not(:disabled),.tab:active,.btn:active{transform:scale(.95);}
       <button type="button" class="prep-btn ghost inv-detta" id="invDetta">🎤 Detta (più articoli di fila)</button></div>
       <button type="button" class="prep-btn ghost inv-detta" id="invFotoBtn">📸 Foto + quantità (articolo che non trovi)</button>
       <input type="file" accept="image/*" capture="environment" id="invFotoIn" hidden>
+      <input type="file" accept="image/*" capture="environment" id="invBarreFotoIn" hidden><div id="invScanFotoTmp" hidden></div>
       <div class="inv-fotobox inv-hidden" id="invFotoBox"></div>
       <div class="inv-barre inv-hidden" id="invBarre"></div>
       <div class="ord-sugg" id="invSugg"></div>
@@ -1543,7 +1546,7 @@ const fbAuth = getAuth(fbApp);
 let fbDb;
 try{ fbDb = initializeFirestore(fbApp, {localCache: persistentLocalCache({tabManager: persistentMultipleTabManager()})}); }
 catch(e){ console.warn('memoria locale non disponibile', e); fbDb = getFirestore(fbApp); }
-const APP_VERSION = '1.6';
+const APP_VERSION = '1.7';
 const activeTab = 'inventario';
 
 // ---------------- piccoli aiuti (uguali all'app magazzino) ----------------
@@ -2637,10 +2640,35 @@ async function invScan(){
     await invScanner.start({facingMode: 'environment'}, {fps: 10, qrbox: (w, h)=> ({width: Math.floor(w * 0.85), height: Math.floor(Math.min(h, w) * 0.45)})},
       (txt)=> invLetto(txt), ()=>{});
   }catch(e){
-    await invScanChiudi();
-    showPrepToast('Non riesco ad aprire la fotocamera: permetti la fotocamera all\'app e riprova.', true, 6000);
+    // 29/12: fotocamera dal vivo negata o non disponibile (succede sui tablet): si legge il codice da una foto,
+    // che usa l'app Fotocamera del tablet come «Foto + quantità» e non chiede il permesso al browser.
+    if(invScanner){ try{ invScanner.clear(); }catch(e2){} invScanner = null; }
+    invScanFotoProponi();
   }
 }
+function invScanFotoProponi(){
+  document.getElementById('invScanBox').innerHTML = '<div class="inv-scan-foto">La fotocamera dal vivo non si apre qui.<br>Fai una <b>foto del codice a barre</b>, da vicino e dritta: la leggo dalla foto.'
+    + '<button type="button" class="submit-btn" id="invScanFotoBtn">📸 Fai la foto del codice</button></div>';
+  document.getElementById('invScanFotoBtn').addEventListener('click', ()=> document.getElementById('invBarreFotoIn').click());
+}
+async function invScanDaFoto(file){
+  if(!file) return;
+  const box = document.getElementById('invScanBox');
+  box.innerHTML = '<div class="inv-scan-foto">Leggo il codice…</div>';
+  try{
+    await invCaricaLettore();
+    const L = window.__Html5QrcodeLibrary__, F = L.Html5QrcodeSupportedFormats;
+    const r = new L.Html5Qrcode('invScanFotoTmp', {verbose: false, useBarCodeDetectorIfSupported: true,
+      formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128, F.CODE_39, F.ITF, F.QR_CODE]});
+    const txt = await r.scanFile(file, false);
+    try{ r.clear(); }catch(e){}
+    invLetto(txt);
+  }catch(e){
+    invScanFotoProponi();
+    showPrepToast('Non riesco a leggere il codice da questa foto: riprova più vicino, con il codice dritto e a fuoco.', true, 6000);
+  }
+}
+document.getElementById('invBarreFotoIn').addEventListener('change', (e)=>{ const f = e.target.files && e.target.files[0]; e.target.value = ''; invScanDaFoto(f); });
 document.getElementById('invScanBtn').addEventListener('click', invScan);
 // il pulsante compare solo quando il catalogo ha i codici a barre di Metodo
 function invMostraScan(){
